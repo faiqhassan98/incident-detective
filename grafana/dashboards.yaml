@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: Incident Detective
+    type: file
+    options:
+      path: /otel-lgtm/grafana/conf/provisioning/dashboards/incident-detective
+      foldersFromFilesStructure: false

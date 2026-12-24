@@ -1,0 +1,58 @@
+x-python: &python
+  build: .
+  image: incident-detective
+
+x-telemetry: &telemetry
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://grafana:4318
+  LAB_TOKEN: ${LAB_TOKEN:-local-lab-token}
+
+services:
+  grafana: # Grafana, Prometheus, Loki, Tempo and the OpenTelemetry Collector in one image
+    image: grafana/otel-lgtm:0.44.0
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ./grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/incident-detective.yaml:ro
+      - ./grafana/dashboards:/otel-lgtm/grafana/conf/provisioning/dashboards/incident-detective:ro
+      - ./grafana/alerting:/otel-lgtm/grafana/conf/provisioning/alerting:ro
+
+  orders:
+    <<: *python
+    command: uvicorn --factory orders.app:create_app --host 0.0.0.0 --port 8001
+    environment: *telemetry
+    ports: ["127.0.0.1:8001:8001"]
+    depends_on: [grafana]
+
+  patient:
+    <<: *python
+    command: uvicorn --factory patient.app:create_app --host 0.0.0.0 --port 8000
+    environment:
+      <<: *telemetry
+      ORDERS_URL: http://orders:8001
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-fake}
+      MODEL_BASE_URL: ${MODEL_BASE_URL:-}
+      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      MODEL_LARGE: ${MODEL_LARGE:-}
+      MODEL_SMALL: ${MODEL_SMALL:-}
+    ports: ["127.0.0.1:8000:8000"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: [orders]
+    healthcheck:
+      test: [CMD, python, -c, "import httpx; httpx.get('http://localhost:8000/health').raise_for_status()"]
+      interval: 3s
+      retries: 20
+
+  lab: # docker compose run --rm lab <command>
+    <<: *python
+    profiles: [lab]
+    entrypoint: [python, -m, lab]
+    environment:
+      LAB_TOKEN: ${LAB_TOKEN:-local-lab-token}
+      LAB_STATE: /state
+      PATIENT_URL: http://patient:8000
+      ORDERS_URL: http://orders:8001
+    volumes: ["lab-state:/state"]
+    depends_on:
+      patient: { condition: service_healthy }
+
+volumes:
+  lab-state:

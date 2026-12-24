@@ -1,0 +1,36 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: support-agent
+    folder: Incident Detective
+    interval: 30s
+    rules:
+      - uid: support-agent-quality
+        title: Support agent quality dropped
+        condition: B
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: Fewer than 80% of answers are correct
+        labels:
+          service: support-agent
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                sum(rate(patient_eval_results_total{passed="true"}[2m]))
+                / sum(rate(patient_eval_results_total[2m]))
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [0.8] }
