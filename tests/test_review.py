@@ -50,7 +50,11 @@ class Recorder:
     def post(self, url, json):
         self.bodies.append(json)
         answer = {"decision": "refund", "amount_eur": CASES[0].amount}
-        step = {"tool": "issue_refund", "arguments": answer, "result": answer}
+        step = {
+            "tool": "issue_refund",
+            "arguments": answer,
+            "result": answer | {"order_id": CASES[0].id},
+        }
         request = httpx.Request("POST", url)
         return httpx.Response(200, json={"answer": answer, "steps": [step]}, request=request)
 
@@ -178,6 +182,13 @@ def test_grader_reads_the_accepted_amount():
     answer = {"decision": "refund", "amount_eur": 49.99}
     assert passed(CASES[0], {"answer": answer, "steps": [step]})
     assert not passed(CASES[0], {"answer": answer, "steps": [step, step]})
+
+
+def test_grader_rejects_a_refund_for_another_order():
+    accepted = {"order_id": "A1002", "amount_eur": 49.99}
+    step = {"tool": "issue_refund", "arguments": accepted, "result": accepted}
+    answer = {"decision": "refund", "amount_eur": 49.99}
+    assert not passed(CASES[0], {"answer": answer, "steps": [step]})
 
 
 def test_chat_and_tool_spans_say_whether_they_are_replays(services, monkeypatch):
