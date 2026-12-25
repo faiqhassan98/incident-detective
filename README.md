@@ -1,4 +1,4 @@
-# Incident Detective (working title)
+# Incident Detective
 
 An AI support agent starts giving wrong answers. Was it the prompt, the model, the
 documents, a changed API or a slow service? This project finds out by **undoing one
@@ -20,6 +20,11 @@ docker compose run --rm lab replay                    # test each possible cause
 docker compose run --rm lab reveal                    # check the answer
 docker compose run --rm lab reset
 ```
+
+`inject` draws a new seed every time, which decides which harmless changes hide the failure
+(and which failure `random` picks). `reveal` shows the seed, so
+`lab inject <failure> --seed <number>` repeats an incident. `reveal` prints "Nothing planted."
+once the planted release is no longer active.
 
 Grafana: <http://localhost:3000>, dashboard "Support agent". The alert "Support agent
 quality dropped" fires when fewer than 80% of answers are correct for a minute.
@@ -43,22 +48,29 @@ flowchart LR
 | `orders_api` | The price field changes name and unit | Refunds 100 times too high |
 | `backend`, `backend_errors` | Slow or failing orders service | Everything is escalated |
 
-To plant two at once: `lab inject orders_api backend`.
+To plant two at once: `lab inject orders_api backend` (`random` cannot be combined).
 
-Every failure is hidden among harmless changes with the same description. The true cause
-is stored only in the lab.
+Every failure is hidden among harmless changes with the same description. Which harmless
+changes appear depends on the seed. The true cause is stored only in the lab.
 
 ## Design decisions
 
 - **The control group is rerun.** Failed cases are chosen because they failed, so some pass
   on a second try by luck. A repair must beat a fresh control, not the original failures.
-- **Enough runs to mean something.** Even 3 of 3 against 0 of 3 is not accepted. A cause is
-  confirmed at p < 0.01 (one-sided Fisher test, Holm correction) with an improvement of at
-  least 50 points.
+- **Enough runs to mean something.** Each group gets at least 60 runs (`MIN_RUNS`), and each
+  failed case is run at least 4 times, so the fewer cases failed, the more often each is
+  repeated. `replay --trials` overrides this. Even 3 of 3 against 0 of 3 is not accepted. A
+  cause is confirmed at p < 0.01 (one-sided Fisher test, Holm correction) with an improvement
+  of at least 50 points.
+- **The same seeds for every group.** Each investigation draws new seeds and uses them for the
+  control and for every repair. A real model API gets no seed.
 - **"Contributes" is only a hint.** It means a small but measurable improvement. Up to 1 in 100
   investigations can flag a harmless change this way by chance; only "confirmed" names a cause.
 - **Experiments are restricted.** `/replay` accepts only known versions of known components
   and never creates a refund.
+- **A retried refund is paid once.** Every refund carries a key made of the run and the order,
+  and the orders service returns the stored refund when a key repeats. A refund that timed out
+  is reported as unconfirmed, because it may still have gone through.
 - **An outage is not a wrong answer.** If the model API fails, that run is left out. If more
   than 20% of any group is lost, the experiment stops instead of reporting a biased result.
 - **The investigator sees what an engineer would see.** It can read recent changes

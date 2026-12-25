@@ -145,10 +145,10 @@ def test_lost_model_calls_are_not_counted_as_failures():
             if json["seed"] < self.lost:
                 return httpx.Response(503, request=request)
             answer = {"decision": "refund", "amount_eur": CASES[0].amount}
-            step = {"tool": "issue_refund", "arguments": answer, "result": {}}
+            step = {"tool": "issue_refund", "arguments": answer, "result": answer}
             return httpx.Response(200, json={"answer": answer, "steps": [step]}, request=request)
 
-    finding = investigate(Patient(lost=1), CASES[:1], trials=10)[0]
+    finding = investigate(Patient(lost=1), CASES[:1], trials=10, seed=0)[0]
     assert (finding.runs, finding.control) == (9, 1.0)
     with pytest.raises(RuntimeError, match="too often"):
-        investigate(Patient(lost=5), CASES[:1], trials=10)
+        investigate(Patient(lost=5), CASES[:1], trials=10, seed=0)

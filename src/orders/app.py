@@ -45,7 +45,7 @@ def create_app() -> FastAPI:
     telemetry.setup("orders")
     app = FastAPI(title="Orders service")
     app.state.condition = "healthy"
-    app.state.refunds = []
+    app.state.refunds = {}  # by idempotency key
     delay = float(os.environ.get("SLOW_SECONDS", "1.0"))
 
     async def suffer(override: str | None) -> None:
@@ -88,12 +88,13 @@ def create_app() -> FastAPI:
     @app.post("/refunds")
     async def refund(
         body: Refund,
+        x_idempotency_key: str = Header(),
         x_dry_run: str = Header(default="false"),
         x_lab_condition: Condition | None = Header(default=None),
     ) -> dict:
         await suffer(x_lab_condition)
         if x_dry_run != "true":
-            app.state.refunds.append(body)
+            body = app.state.refunds.setdefault(x_idempotency_key, body)
         return body.model_dump()
 
     @app.get("/lab/refunds", dependencies=[Depends(lab_only)])

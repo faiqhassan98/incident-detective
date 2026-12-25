@@ -50,10 +50,10 @@ POLICIES = {
         _WARRANTY,
     ],
     "k23": [
-        _WARRANTY,
         "Refund policy. Refunds are possible within 30 days of delivery. "
         "Damaged items: within 90 days of delivery. Final sale items: no refund.",
         _SHIPPING,
+        _WARRANTY,
         "Gift cards: valid for 3 years.",
     ],
     "k22": [

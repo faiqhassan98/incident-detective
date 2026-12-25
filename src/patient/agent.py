@@ -3,7 +3,8 @@
 import json
 import re
 import time
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
 
 import httpx
 from opentelemetry import metrics, trace
@@ -42,6 +43,7 @@ class Run:
     seed: int
     replay: bool = False
     backend: str | None = None
+    id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     @property
     def kind(self) -> str:
@@ -118,7 +120,7 @@ class Agent:
         }
         started = time.perf_counter()
         with tracer.start_as_current_span(f"chat {name}", kind=SpanKind.CLIENT) as span:
-            span.set_attributes(labels)
+            span.set_attributes({**labels, "patient.run_kind": run.kind})
             reply = await self.model.complete(size, messages, TOOLS, run.seed)
             span.set_attribute("gen_ai.usage.input_tokens", reply.input_tokens)
             span.set_attribute("gen_ai.usage.output_tokens", reply.output_tokens)
@@ -137,12 +139,15 @@ class Agent:
                     "gen_ai.tool.name": call.name,
                     "gen_ai.tool.call.id": call.id,
                     "gen_ai.tool.call.arguments": json.dumps(call.arguments),
+                    "patient.run_kind": run.kind,
                 }
             )
             try:
                 result = await self._dispatch(call, run)
             except httpx.TimeoutException:
                 result = {"error": "timeout"}
+                if call.name == "issue_refund":
+                    result["note"] = "the refund may still have gone through"
             except httpx.HTTPStatusError as error:
                 result = {"error": f"http {error.response.status_code}"}
             except (httpx.HTTPError, ValueError, KeyError) as error:
@@ -177,6 +182,7 @@ class Agent:
                 f"/orders/{order_id}", headers=headers, timeout=self.tool_timeout
             )
         elif call.name == "issue_refund":
+            headers["x-idempotency-key"] = f"{run.id}:{call.arguments.get('order_id', '')}"
             response = await self.orders.post(
                 "/refunds", json=call.arguments, headers=headers, timeout=self.tool_timeout
             )

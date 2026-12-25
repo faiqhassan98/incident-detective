@@ -89,7 +89,7 @@ class FakeModel:
         refunds = _tool_results(messages, "issue_refund")
         if refunds:
             if "error" in refunds[-1]:
-                return self._answer("escalate", 0, "refund failed")
+                return self._answer("escalate", 0, "refund not confirmed")
             return self._answer("refund", refunds[-1]["amount_eur"], "refund issued")
 
         allowed = True

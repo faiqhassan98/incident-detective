@@ -80,12 +80,12 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     inject = commands.add_parser("inject", help="plant a failure")
     inject.add_argument("fault", nargs="+", choices=[*FAULTS, "random"], help="one or more")
-    inject.add_argument("--seed", type=int, default=0)
+    inject.add_argument("--seed", type=int, help="repeat an earlier incident")
     traffic = commands.add_parser("traffic", help="send graded customer requests")
     traffic.add_argument("--seconds", type=float, default=120)
     traffic.add_argument("--rate", type=float, default=3, help="requests per second")
     replay = commands.add_parser("replay", help="undo each change in turn and compare")
-    replay.add_argument("--trials", type=int, default=4)
+    replay.add_argument("--trials", type=int, help="runs per case (default: enough for 60 runs)")
     commands.add_parser("reset", help="return to the healthy release")
     commands.add_parser("reveal", help="show the planted cause")
     commands.add_parser("selftest", help="check all planted failures")
@@ -95,11 +95,15 @@ def main() -> int:
     truth = STATE / "truth.json"
 
     if args.command == "inject":
-        faults = [random.choice(FAULTS)] if "random" in args.fault else args.fault
-        incident = build(*faults, seed=args.seed)
+        if "random" in args.fault and len(args.fault) > 1:
+            parser.error("'random' cannot be combined with other failures")
+        seed = random.getrandbits(32) if args.seed is None else args.seed
+        faults = [random.Random(seed).choice(FAULTS)] if args.fault == ["random"] else args.fault
+        incident = build(*faults, seed=seed)
         deploy(patient, orders, incident)
         STATE.mkdir(exist_ok=True)
-        truth.write_text(json.dumps({"faults": faults, "causes": incident.causes}))
+        planted = {"faults": faults, "causes": incident.causes, "seed": seed}
+        truth.write_text(json.dumps(planted | {"release": incident.release}))
         print("Failure planted. Run 'traffic' to see it in Grafana, 'reveal' to see the cause.")
     elif args.command == "traffic":
         sent = good = lost = 0
@@ -126,7 +130,13 @@ def main() -> int:
         truth.unlink(missing_ok=True)
         print("Back to the healthy release.")
     elif args.command == "reveal":
-        print(truth.read_text() if truth.exists() else "Nothing planted.")
+        planted = json.loads(truth.read_text()) if truth.exists() else {}
+        response = patient.get("/changes")
+        response.raise_for_status()
+        if planted.pop("release", None) != response.json()["release"]:
+            print("Nothing planted.")
+        else:
+            print(json.dumps(planted))
     elif args.command == "selftest":
         return 0 if selftest(patient, orders) else 1
     return 0

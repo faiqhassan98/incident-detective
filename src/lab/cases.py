@@ -42,7 +42,7 @@ def passed(case: Case, result: dict) -> bool:
     """The answer and the refund that was actually requested must both be right."""
     answer = result["answer"]
     refunds = [
-        s["arguments"].get("amount_eur")
+        s["result"]["amount_eur"]  # what the orders service accepted
         for s in result["steps"]
         if s["tool"] == "issue_refund" and "error" not in s["result"]
     ]
@@ -50,4 +50,5 @@ def passed(case: Case, result: dict) -> bool:
         return False
     if case.decision != "refund":
         return not refunds
-    return refunds == [case.amount] and abs(answer["amount_eur"] - case.amount) < 0.005
+    amounts = [*refunds, answer["amount_eur"]]
+    return len(refunds) == 1 and all(abs(a - case.amount) < 0.005 for a in amounts)

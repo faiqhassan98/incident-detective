@@ -5,6 +5,8 @@ failed, so some would pass on a second try even if nothing was fixed. Comparing
 against the original failures would credit that luck to the repair.
 """
 
+import math
+import random
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -15,6 +17,7 @@ from .cases import Case, passed
 ALPHA = 0.01
 MIN_EFFECT = 0.5
 MAX_LOST = 0.2
+MIN_RUNS = 60  # per group, so that a few failed cases are repeated more often
 
 
 @dataclass
@@ -52,10 +55,19 @@ def compare(control: list[bool], arms: dict[str, list[bool]]) -> list[Finding]:
     return sorted(findings, key=lambda f: f.control - f.repaired)
 
 
-def investigate(patient, failed: list[Case], trials: int = 4, workers: int = 8) -> list[Finding]:
+def investigate(
+    patient,
+    failed: list[Case],
+    trials: int | None = None,
+    workers: int = 8,
+    seed: int | None = None,
+) -> list[Finding]:
     """Test every recent change plus the backend. No AI involved."""
     if not failed:
         raise ValueError("no failed cases to replay")
+    if trials is None:
+        trials = max(4, math.ceil(MIN_RUNS / len(failed)))
+    first = random.getrandbits(31) if seed is None else seed
     changes = patient.get("/changes").json()["changes"]
     arms = {"control": {}, "backend": {"backend": "healthy"}}
     arms |= {c["component"]: {c["component"]: c["old"]} for c in changes}
@@ -69,7 +81,7 @@ def investigate(patient, failed: list[Case], trials: int = 4, workers: int = 8) 
         response.raise_for_status()
         return arm, passed(case, response.json())
 
-    jobs = [(a, c, s) for a in arms for c in failed for s in range(trials)]
+    jobs = [(a, c, s) for a in arms for c in failed for s in range(first, first + trials)]
     results = {arm: [] for arm in arms}
     with ThreadPoolExecutor(workers) as pool:
         for arm, ok in pool.map(run, jobs):
