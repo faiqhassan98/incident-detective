@@ -12,7 +12,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 import lab.__main__ as cli
 import patient.agent as agent_module
-from lab.cases import CASES, passed
+from lab.cases import CASES
+from lab.grading import passed
 from lab.replay import investigate
 from patient.agent import Agent, Run
 from patient.components import Release

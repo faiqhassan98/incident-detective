@@ -1,14 +1,6 @@
-"""Customer messages with the correct outcome, and the exact-match grader."""
+"""Customer messages with the correct outcome."""
 
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class Case:
-    id: str
-    message: str
-    decision: str
-    amount: float = 0
+from .grading import Case
 
 
 def _refund(order: str, text: str, amount: float) -> Case:
@@ -36,21 +28,3 @@ CASES = [
     _deny("A1014", "Refund my sunglasses please."),
     _deny("A1015", "We already own this game. Refund?"),
 ]
-
-
-def passed(case: Case, result: dict) -> bool:
-    """The answer and the refund that was actually requested must both be right."""
-    answer = result["answer"]
-    refunds = [
-        s["result"]  # what the orders service accepted
-        for s in result["steps"]
-        if s["tool"] == "issue_refund" and "error" not in s["result"]
-    ]
-    if answer["decision"] != case.decision:
-        return False
-    if case.decision != "refund":
-        return not refunds
-    if len(refunds) != 1 or refunds[0]["order_id"] != case.id:
-        return False
-    amounts = [refunds[0]["amount_eur"], answer["amount_eur"]]
-    return all(abs(a - case.amount) < 0.005 for a in amounts)

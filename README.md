@@ -74,8 +74,8 @@ changes appear depends on the seed. The true cause is stored only in the lab.
 - **An outage is not a wrong answer.** If the model API fails, that run is left out. If more
   than 20% of any group is lost, the experiment stops instead of reporting a biased result.
 - **The investigator sees what an engineer would see.** It can read recent changes
-  (`/changes`), what each version contains (`/versions`) and reviewed wrong answers
-  (`/failures`), but never the planted cause.
+  (`/changes`), what each version contains (`/versions`), reviewed wrong answers
+  (`/failures`) and reviewed correct answers (`/passes`), but never the planted cause.
 - **The fake model cannot see the failure.** It reads the same messages as a real model, so
   each failure has to travel through the system to cause a wrong answer.
 

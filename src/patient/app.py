@@ -1,8 +1,8 @@
 """HTTP API of the support agent.
 
 /chat and /feedback are live traffic. /replay runs an experiment with one or more
-components swapped. The investigator may read /changes, /versions and /failures. /lab/* is
-for the failure lab only and needs a token the investigator never gets.
+components swapped. The investigator may read /changes, /versions, /failures and /passes.
+/lab/* is for the failure lab only and needs a token the investigator never gets.
 """
 
 import hmac
@@ -59,6 +59,7 @@ class Result(BaseModel):
 class Expected(BaseModel):
     decision: str
     amount_eur: float = 0
+    order_id: str | None = Field(default=None, max_length=64)
 
 
 class Feedback(BaseModel):
@@ -111,6 +112,7 @@ def create_app(model: Model | None = None, orders: httpx.AsyncClient | None = No
     app.state.release = Release()
     app.state.changes = []
     app.state.failures = deque(maxlen=200)
+    app.state.passes = deque(maxlen=200)
 
     @app.exception_handler(ModelUnavailable)
     async def model_unavailable(_, error: ModelUnavailable) -> JSONResponse:
@@ -138,11 +140,18 @@ def create_app(model: Model | None = None, orders: httpx.AsyncClient | None = No
             telemetry.log("warning", "answer failed evaluation", failed_trace_id=body.trace_id)
             if body.message and body.expected:
                 app.state.failures.append(body)
+        elif body.message and body.expected:
+            app.state.passes.append(body)
 
     @app.get("/failures")
     async def failures() -> list[Feedback]:
         """Recent wrong answers, newest first."""
         return list(reversed(app.state.failures))
+
+    @app.get("/passes")
+    async def passes() -> list[Feedback]:
+        """Recent correct answers, newest first."""
+        return list(reversed(app.state.passes))
 
     @app.get("/versions/{component}/{version}")
     async def version(component: str, version: str) -> dict:
@@ -174,6 +183,7 @@ def create_app(model: Model | None = None, orders: httpx.AsyncClient | None = No
             raise HTTPException(422, str(error)) from error
         app.state.changes = body.changes
         app.state.failures.clear()
+        app.state.passes.clear()
         for change in body.changes:
             telemetry.log(
                 "info",

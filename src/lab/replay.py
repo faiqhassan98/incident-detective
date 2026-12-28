@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from scipy.stats import fisher_exact
 
-from .cases import Case, passed
+from .grading import Case, passed
 
 ALPHA = 0.01
 MIN_EFFECT = 0.5

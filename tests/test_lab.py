@@ -4,8 +4,9 @@ import httpx
 import pytest
 
 from lab.__main__ import TOKEN, ask, deploy
-from lab.cases import CASES, passed
+from lab.cases import CASES
 from lab.faults import BASELINE, BROKEN, FAULTS, HARMLESS, build
+from lab.grading import passed
 from lab.replay import compare, investigate
 from patient.components import ORDERS_APIS
 
@@ -116,7 +117,8 @@ def test_investigator_can_read_what_it_needs(services):
         ask(patient, CASES[0])
     failures = patient.get("/failures").json()
     assert all(f["message"] == CASES[0].message for f in failures)
-    assert all(f["expected"] == {"decision": "refund", "amount_eur": 49.99} for f in failures)
+    expected = {"decision": "refund", "amount_eur": 49.99, "order_id": "A1001"}
+    assert all(f["expected"] == expected for f in failures)
     assert 4999 in [f["answer"]["amount_eur"] for f in failures]
     for change in patient.get("/changes").json()["changes"]:
         for version in (change["old"], change["new"]):

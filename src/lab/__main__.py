@@ -10,8 +10,9 @@ from pathlib import Path
 
 import httpx
 
-from .cases import CASES, Case, passed
+from .cases import CASES
 from .faults import BASELINE, FAULTS, Incident, build
+from .grading import Case, passed
 from .replay import investigate
 
 STATE = Path(os.environ.get("LAB_STATE", ".lab"))
@@ -40,7 +41,7 @@ def ask(patient, case: Case) -> bool | None:
         "passed": ok,
         "message": case.message,
         "answer": result["answer"],
-        "expected": {"decision": case.decision, "amount_eur": case.amount},
+        "expected": {"decision": case.decision, "amount_eur": case.amount, "order_id": case.id},
     }
     patient.post("/feedback", json=review).raise_for_status()
     return ok
