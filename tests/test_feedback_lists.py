@@ -1,4 +1,4 @@
-"""Work package 1: correct reviews are kept, and the grader stands on its own."""
+"""Correct and wrong reviews are kept in /passes and /failures; the grader stands alone."""
 
 import os
 import subprocess
@@ -56,6 +56,12 @@ def test_the_lab_sends_the_order_id_and_a_deployment_empties_both_lists(services
     assert passes
     for listed in (passes, patient.get("/failures").json()):
         assert all(r["expected"]["order_id"] == "A1001" for r in listed)
+
+    # One review of each kind, so both lists are surely full before the deployment.
+    patient.post("/feedback", json=review(True, "before")).raise_for_status()
+    patient.post("/feedback", json=review(False, "before")).raise_for_status()
+    assert "before" in messages(patient, "/passes")
+    assert "before" in messages(patient, "/failures")
 
     deploy(patient, orders, build("orders_api"))
     assert patient.get("/passes").json() == patient.get("/failures").json() == []
