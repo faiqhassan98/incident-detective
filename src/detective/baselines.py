@@ -7,13 +7,13 @@ PUT_BACK = "(put back)"
 
 
 def undo_one(engine: Engine) -> None:
-    """Today's investigate() on the questions to explain: undo each suspect alone.
-    No repair check. The control and each confirmed suspect are fixed, the others search."""
+    """Today's investigate() on the questions to explain: undo each suspect alone, then the
+    repair check. The control and each confirmed suspect are fixed, the others search."""
     groups = {CONTROL: []} | {s: [s] for s in engine.suspects}
     findings, ids = engine.compare(groups, CONTROL, engine.report.explain)
     causes = [f.component for f in findings if f.verdict == "confirmed"]
     engine.fixed(ids[CONTROL], *(ids[c] for c in causes))
-    engine.finish(causes, repair_check=False)
+    engine.finish(causes)
 
 
 def add_one_back(engine: Engine) -> None:
@@ -27,7 +27,7 @@ def add_one_back(engine: Engine) -> None:
             if findings[0].verdict == "confirmed":
                 causes.append(suspect)
                 engine.fixed(*ids.values())
-    engine.finish(causes, repair_check=True)
+    engine.finish(causes)
 
 
 STRATEGIES = {"undo_one": undo_one, "add_one_back": add_one_back}

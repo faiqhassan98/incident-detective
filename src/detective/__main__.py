@@ -9,7 +9,7 @@ import httpx
 
 from .baselines import STRATEGIES
 from .engine import Report, run
-from .patient import Patient
+from .patient import BadData, Patient
 from .pool import EmptyPool, from_patient
 
 
@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     patient = Patient(args.patient)
     try:
         pool = from_patient(patient)
-    except (EmptyPool, httpx.HTTPError) as error:
+    except (EmptyPool, BadData, httpx.HTTPError) as error:
         print(f"cannot start: {error}", file=sys.stderr)
         return 2
     print(f"{args.strategy}, run seed {seed}, {len(pool.questions)} questions", end="")

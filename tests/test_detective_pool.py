@@ -5,7 +5,7 @@ import random
 import pytest
 from fastapi.testclient import TestClient
 
-from detective.patient import Patient
+from detective.patient import BadData, Patient
 from detective.pool import EmptyPool, build, from_patient
 from lab.__main__ import ask, deploy
 from lab.cases import CASES
@@ -83,3 +83,12 @@ def test_pool_matches_the_lab_after_graded_traffic(services):
     pool = from_patient(Patient(http=patient))
     assert pool.questions == tuple(sorted(CASES, key=lambda c: c.message))
     assert pool.dropped == ()
+
+
+@pytest.mark.parametrize(
+    "review",
+    [{"message": "m"}, {"expected": {"decision": "deny"}}, {"message": "m", "expected": 1}],
+)
+def test_a_review_with_a_missing_field_is_bad_data(review):
+    with pytest.raises(BadData, match="missing field"):
+        build([review], [])

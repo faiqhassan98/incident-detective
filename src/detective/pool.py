@@ -8,6 +8,8 @@ from itertools import zip_longest
 
 from lab.grading import Case
 
+from .patient import field
+
 MAX_QUESTIONS = 30
 
 
@@ -23,12 +25,13 @@ class Pool:
 
 def _case(review: dict) -> Case | str:
     """The question a review describes, or the reason it cannot be graded."""
-    expected = review["expected"]
+    expected, message = field(review, "expected"), field(review, "message")
+    decision = field(expected, "decision")
     order_id = expected.get("order_id")
-    if expected["decision"] == "refund" and not order_id:
+    if decision == "refund" and not order_id:
         return "refund review without order_id"
     amount = expected.get("amount_eur", 0)
-    return Case(order_id or "", review["message"], expected["decision"], amount)
+    return Case(order_id or "", message, decision, amount)
 
 
 def build(failures: list[dict], passes: list[dict], limit: int = MAX_QUESTIONS) -> Pool:

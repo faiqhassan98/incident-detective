@@ -1,13 +1,16 @@
 import json
+import threading
+import time
 
 import httpx
 import pytest
+from scipy.stats import fisher_exact
 
 from lab.__main__ import TOKEN, ask, deploy
 from lab.cases import CASES
 from lab.faults import BASELINE, BROKEN, FAULTS, HARMLESS, build
 from lab.grading import passed
-from lab.replay import compare, investigate
+from lab.replay import compare, investigate, run_groups
 from patient.components import ORDERS_APIS
 
 
@@ -108,6 +111,53 @@ def test_small_samples_are_not_enough():
     larger = compare([False] * 8, {"prompt": [True] * 8, "model": [False] * 8})
     assert larger[0].component == "prompt"
     assert larger[0].verdict == "confirmed"
+
+
+def test_holm_correction_on_borderline_numbers():
+    """6 of 10 against 0 of 10: raw p = 0.0054 is confirmed alone, not as one of two tests."""
+    control, better = [False] * 10, [True] * 6 + [False] * 4
+    raw = fisher_exact([[6, 4], [0, 10]], alternative="greater").pvalue
+    assert compare(control, {"prompt": better})[0].verdict == "confirmed"
+    two = compare(control, {"prompt": better, "model": [False] * 10})
+    assert (two[0].component, two[0].verdict) == ("prompt", "not supported")
+    assert two[0].p_value == pytest.approx(2 * raw)
+    assert compare(control, {"prompt": better}, tests=4)[0].p_value == pytest.approx(4 * raw)
+
+
+def test_few_replays_are_sent_after_an_error():
+    sent, lock = [], threading.Lock()
+
+    def send(group, case, seed):
+        with lock:
+            sent.append(seed)
+            n = len(sent)
+        time.sleep(0.002)
+        if n == 20:
+            raise httpx.ConnectError("the patient is gone")
+
+    with pytest.raises(httpx.ConnectError):
+        run_groups(send, ["control", "prompt"], CASES[:10], range(20), workers=8)
+    assert len(sent) < 20 + 3 * 8  # of 400
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_component_changed_twice_is_reverted_to_its_oldest_version(order):
+    newer = {"component": "prompt", "old": "p9", "new": "p8", "note": "", "at": 2.0}
+    older = {"component": "prompt", "old": "p7", "new": "p9", "note": "", "at": 1.0}
+    sent = []
+
+    class Patient:
+        def get(self, _):
+            return httpx.Response(200, json={"changes": [older, newer][::order]})
+
+        def post(self, url, json):
+            sent.append(json["overrides"])  # every replay is lost: only what was sent counts
+            return httpx.Response(503, request=httpx.Request("POST", url))
+
+    with pytest.raises(RuntimeError, match="too often"):
+        investigate(Patient(), CASES[:1], trials=4, seed=0)
+    assert {"prompt": "p7"} in sent
+    assert {"prompt": "p9"} not in sent
 
 
 def test_investigator_can_read_what_it_needs(services):

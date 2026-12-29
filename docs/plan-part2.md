@@ -33,7 +33,7 @@ seeds, and the same statistics from `lab/replay.py`.
 
 | Method | What it does |
 |---|---|
-| `undo_one` | Reference, current check, then today's `investigate()` on the questions to explain |
+| `undo_one` | Reference; current check; today's `investigate()` on the questions to explain; repair check if it confirmed something |
 | `add_one_back` | Reference; current check; screen every suspect; confirm each that broke questions; repair check |
 | `split_half` | Reference; current check; put back half of the changes; split every group that breaks; confirm each single suspect that breaks; repair check |
 | `detective` | Reference; current check; confirm or screen the suspects Claude ranks first; repair check; repeat |
@@ -57,6 +57,8 @@ Terms:
 - **Repair check:** revert only the confirmed causes. Whole pool, the 4 reference seeds. A
   question is still broken if it fails here and passes in the reference. This is how
   correctly answered questions reveal a hidden cause.
+- **Found** means the same for every method: at least one confirmed cause and a clean repair
+  check. Anything else is `inconclusive`, still listing the causes it confirmed.
 - **Results**, decided right after the current check:
   - `inconclusive` if the reference fails `c` or more of its `n = 4q` runs: repairing
     everything does not help, so the cause is outside the suspects. `c` is the smallest count
@@ -259,6 +261,12 @@ Fixed replays are about `4q + 4q + 126k + 4q` (reference, current check, confirm
 repair check) for every method: 306, 432, 558 for k = 1, 2, 3, and 120 for `no_fault`. A wrong
 confirmation costs about 126 search replays, a screen 30, so one wrong confirmation in table 1
 misses S3; the prompt asks Claude to screen when unsure. The baseline run replaces all of this.
+
+Measured with the fake patient (15 questions, 4 suspects). A confirmation costs
+`2·e·max(4, ⌈60/e⌉)` for `e` questions: 120 for `e` = 6 or 15, 126 for `e` = 7 or 9. Fixed:
+300 or 306 for one cause, 420 to 432 for two, for every method. Search: `add_one_back` 120;
+`undo_one` 180 or 189. On pairs `undo_one` confirms at most one cause, so its repair check
+fails: `inconclusive` on all 10 pairs, three of them listing one confirmed cause.
 
 **Claude calls for the subset:** about 2 per single, 2 to 3 per pair, 2 to 4 per triple, 1 per
 healthy incident: **about 70** with retries, at most 168, each an estimated 3,000 to 8,000

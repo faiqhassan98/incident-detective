@@ -16,11 +16,30 @@ KINDS = ("reference", "current_check", "screen", "confirm", "repair_check")
 CLASSES = ("fixed", "search")
 
 
+class BadData(ValueError):
+    """The server sent something unusable: an unsafe name, invalid JSON or a missing field.
+    Only this ends a run as inconclusive; any other ValueError is our own bug."""
+
+
 def checked(name: object) -> str:
     """A component or version name that is safe inside a URL path."""
     if not isinstance(name, str) or not NAME.fullmatch(name):
-        raise ValueError(f"unsafe name from the server: {name!r}")
+        raise BadData(f"unsafe name from the server: {name!r}")
     return name
+
+
+def field(data, key: str):
+    try:
+        return data[key]
+    except (KeyError, IndexError, TypeError):
+        raise BadData(f"missing field {key!r} in data from the server") from None
+
+
+def _json(response: httpx.Response):
+    try:
+        return response.json()
+    except ValueError:
+        raise BadData(f"invalid JSON from the server: {response.text[:80]!r}") from None
 
 
 class Patient:
@@ -34,13 +53,22 @@ class Patient:
     def _get(self, path: str):
         response = self._http.get(path, follow_redirects=False)
         response.raise_for_status()  # also for redirects, which are never followed
-        return response.json()
+        return _json(response)
 
     def changes(self) -> dict:
-        return self._get("/changes")
+        """The change list; every change has safe names and a time."""
+        data = self._get("/changes")
+        if not isinstance(field(data, "changes"), list):
+            raise BadData("the change list is not a list")
+        for change in data["changes"]:
+            for key in ("component", "old", "new"):
+                checked(field(change, key))
+            if not isinstance(field(change, "at"), int | float):
+                raise BadData(f"change time is not a number: {change['at']!r}")
+        return data
 
     def version(self, component: str, version: str):
-        return self._get(f"/versions/{checked(component)}/{checked(version)}")["content"]
+        return field(self._get(f"/versions/{checked(component)}/{checked(version)}"), "content")
 
     def failures(self) -> list[dict]:
         return self._get("/failures")
@@ -66,7 +94,7 @@ class Patient:
         if response.status_code == 503:
             return None
         response.raise_for_status()
-        return response.json()
+        return _json(response)
 
     def classify(self, experiment: str, label: str) -> None:
         """Mark an experiment's replays as fixed or search, once its result is known."""

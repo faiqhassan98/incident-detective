@@ -13,10 +13,10 @@ from dataclasses import dataclass, field
 import httpx
 from scipy.stats import binom
 
-from lab.grading import Case
+from lab.grading import Case, passed
 from lab.replay import ALPHA, MIN_RUNS, Finding, Lost, answered, confirm, run_groups
 
-from .patient import Patient, checked
+from .patient import BadData, Patient
 
 HEALTHY_RATE = 0.05  # how often the healthy agent slips; a setting, not read from the lab
 REFERENCE_SEEDS = 4
@@ -25,6 +25,21 @@ SCREEN_SEEDS = 2
 
 class Stop(Exception):
     """The run ends inconclusive, with the evidence gathered so far."""
+
+
+ENDS = (Stop, Lost, httpx.HTTPError, BadData)  # anything else is our bug: a stack trace
+
+
+def why(error: Exception) -> str:
+    return str(error) if isinstance(error, Stop) else f"{type(error).__name__}: {error}"
+
+
+def graded(case: Case, reply: dict) -> bool:
+    """lab.grading.passed; a reply it cannot read is bad data from the server."""
+    try:
+        return passed(case, reply)
+    except (KeyError, IndexError, TypeError) as error:
+        raise BadData(f"a replay answer the grader cannot read ({error!r})") from None
 
 
 @dataclass
@@ -71,11 +86,13 @@ class Engine:
         first = random.Random(run_seed).getrandbits(40)  # every seed comes from the run seed
         self.reference_seeds = list(range(first, first + REFERENCE_SEEDS))
         self.next_seed = first + REFERENCE_SEEDS  # confirmations: never a reference seed
-        self.changes = patient.changes()
+        self.changes = patient.changes()  # names checked
         listed = self.changes["changes"]
-        self.old = {checked(c["component"]): checked(c["old"]) for c in listed}
-        self.new = {c["component"]: checked(c["new"]) for c in listed}
-        self.suspects = list(dict.fromkeys([*self.old, "backend"]))
+        self.old, self.new = {}, {}  # a component changed twice: its oldest old, newest new
+        for change in sorted(listed, key=lambda c: c["at"]):
+            self.old.setdefault(change["component"], change["old"])
+            self.new[change["component"]] = change["new"]
+        self.suspects = list(dict.fromkeys([*(c["component"] for c in listed), "backend"]))
         self.classes: dict[str, str] = {}  # experiment id -> fixed or search
         self.repairs = 0
         self.reference: dict = {}
@@ -98,7 +115,7 @@ class Engine:
         def send(group: str, case: Case, seed: int) -> dict | None:
             return self.patient.replay(ids[group], kind, case.message, seed, swaps[group])
 
-        results = run_groups(send, list(groups), cases, seeds, self.workers)
+        results = run_groups(send, list(groups), cases, seeds, self.workers, graded)
         answered(results)  # raises Lost if a group lost too many replays
         return results, ids
 
@@ -147,18 +164,17 @@ class Engine:
     def fixed(self, *ids: str) -> None:
         self.classes |= dict.fromkeys(ids, "fixed")
 
-    def finish(self, causes: list[str], repair_check: bool) -> None:
-        """Found only with confirmed causes and, if checked, nothing still broken."""
+    def finish(self, causes: list[str]) -> None:
+        """Found, for every method, only with confirmed causes and a clean repair check."""
         self.report.causes = sorted(causes)
         if not causes:
             raise Stop("no suspect was confirmed")
-        if repair_check:
-            label = "fixed" if self.repairs < len(causes) else "search"
-            self.repairs += 1
-            still = self.broken(self.whole("repair_check", causes, self.reference_seeds, label))
-            self.report.repair = f"{len(still)} questions still broken" if still else "clean"
-            if still:
-                raise Stop(f"repair check: {len(still)} questions still broken")
+        label = "fixed" if self.repairs < len(causes) else "search"
+        self.repairs += 1
+        still = self.broken(self.whole("repair_check", causes, self.reference_seeds, label))
+        self.report.repair = f"{len(still)} questions still broken" if still else "clean"
+        if still:
+            raise Stop(f"repair check: {len(still)} questions still broken")
         self.report.result = "found"
 
     def changed_lines(self, component: str) -> list[str]:
@@ -178,22 +194,32 @@ def run(
     workers: int = 8,
     healthy_rate: float = HEALTHY_RATE,
 ) -> Report:
-    """One investigation. Every way it can end is a Report, never a stack trace."""
+    """One investigation. A bad server ends it as a Report; our own bugs raise."""
     report, engine, started = Report(strategy.__name__), None, time.monotonic()
     try:
-        engine = Engine(
-            patient, questions, run_seed, limits or Limits(), workers, healthy_rate, report
-        )
-        if engine.start():
-            strategy(engine)
-        for cause in report.causes:
-            if cause in engine.old:
-                report.changed_lines[cause] = engine.changed_lines(cause)
-        if patient.changes() != engine.changes:
-            raise Stop("the change list changed during the run")
-    except (Stop, Lost, httpx.HTTPError, ValueError) as error:
-        reason = str(error) if isinstance(error, Stop) else f"{type(error).__name__}: {error}"
-        report.result, report.reason = "inconclusive", reason
+        try:
+            engine = Engine(
+                patient, questions, run_seed, limits or Limits(), workers, healthy_rate, report
+            )
+            if engine.start():
+                strategy(engine)
+            for cause in report.causes:
+                if cause in engine.old:
+                    report.changed_lines[cause] = engine.changed_lines(cause)
+        except ENDS as error:
+            report.result, report.reason = "inconclusive", why(error)
+        if engine:  # every run, also one that stopped
+            try:
+                changed = patient.changes() != engine.changes
+            except ENDS as error:  # the first error, if any, stays the reason
+                changed = False
+                if not report.reason:
+                    report.result = "inconclusive"
+                    report.reason = f"cannot read the change list again: {why(error)}"
+            if changed:
+                before = f" (it had stopped: {report.reason})" if report.reason else ""
+                report.result = "inconclusive"
+                report.reason = f"the change list changed during the run{before}"
     finally:
         for experiment, (_, _, label) in patient.experiments().items():
             if not label:  # every replay is classified by the end of the run

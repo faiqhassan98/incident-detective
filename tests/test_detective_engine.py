@@ -11,11 +11,13 @@ from itertools import combinations
 
 import httpx
 import pytest
+from fake_patient import QUESTIONS, FakeHttp, change
 from fastapi.testclient import TestClient
+from scipy.stats import fisher_exact
 
 from detective import __main__ as cli
 from detective.baselines import add_one_back, undo_one
-from detective.engine import Engine, Limits, run, threshold
+from detective.engine import Engine, Limits, Report, run, threshold
 from detective.patient import Patient
 from lab.__main__ import ask, deploy
 from lab.cases import CASES
@@ -23,11 +25,11 @@ from lab.faults import build
 from lab.replay import Lost, answered
 
 SOURCES = ["prompt", "model", "policy_index", "orders_api", "backend_errors"]
-UNDO_ONE_ON_PAIRS = {  # what undo_one really finds: one undo cannot repair two causes
-    ("prompt", "policy_index"): ["prompt"],  # policy_index hides behind the prompt
-    ("prompt", "orders_api"): ["orders_api"],
-    ("prompt", "backend_errors"): ["backend"],
-}  # every other pair: inconclusive, nothing confirmed
+UNDO_ONE_ON_PAIRS = {  # what undo_one really confirms: one undo cannot repair two causes,
+    ("prompt", "policy_index"): ["prompt"],  # so its repair check fails and every pair is
+    ("prompt", "orders_api"): ["orders_api"],  # inconclusive; these three list one cause,
+    ("prompt", "backend_errors"): ["backend"],  # the other seven none
+}
 
 
 class Server:
@@ -83,6 +85,8 @@ def test_add_one_back_finds_each_single_cause(services, fault):
     incident = build(fault, seed=1)
     report, _, seeds = investigate(services, add_one_back, incident)
     exact(report, seeds, incident)
+    undone = investigate(services, undo_one, incident)[0]
+    assert (undone.result, undone.causes, undone.repair) == ("found", report.causes, "clean")
 
 
 @pytest.mark.parametrize("pair", list(combinations(SOURCES, 2)))
@@ -92,10 +96,11 @@ def test_both_baselines_on_every_pair(services, pair):
     exact(report, seeds, incident)
     undone, client, undo_seeds = investigate(services, undo_one, incident)
     found = UNDO_ONE_ON_PAIRS.get(pair, [])
-    assert (undone.result, undone.causes) == ("found" if found else "inconclusive", found)
-    assert undone.repair == "not checked"
+    assert (undone.result, undone.causes) == ("inconclusive", found)
+    assert undone.repair.endswith("still broken") if found else undone.repair == "not checked"
     assert set(undo_seeds[:60]) == set(seeds[:60])  # same reference seeds for every method
-    assert sum(s in set(seeds[:60]) for s in undo_seeds) == 120  # undo groups: fresh seeds
+    repair = 60 if found else 0  # undo groups: fresh seeds
+    assert sum(s in set(seeds[:60]) for s in undo_seeds) == 120 + repair
     for experiment, (kind, _, label) in client.experiments().items():
         group = experiment.split(":")[-1]
         expected = kind != "confirm" or group == "(control)" or group in found
@@ -204,9 +209,110 @@ def test_the_command_prints_the_result(services, monkeypatch, capsys):
     monkeypatch.setattr(cli, "Patient", lambda url: Patient(http=patient))
     assert cli.main(["run", "--strategy", "undo_one", "--seed", "1"]) == 0
     out = capsys.readouterr().out
-    assert "result: found\ncauses: orders_api\nreplays: 189 search, 435 total\n" in out
-    assert "repair: not checked" in out
+    assert "result: found\ncauses: orders_api\nreplays: 189 search, 495 total\n" in out
+    assert "repair: clean" in out
     lines = ["- amount_eur: number, in euros", "+ total_cents: integer, in cents"]
     assert "changed lines of the confirmed component orders_api:\n" in out
     assert all(f"\n  {line}\n" in out for line in lines)
     assert "order_id" not in out  # unchanged fields are not listed
+
+
+def fake_run(http: FakeHttp, strategy=add_one_back, limits=None, seed=1):
+    client = Patient(http=http)
+    report = run(client, QUESTIONS, strategy, seed, limits, workers=1)
+    assert client.counts()["unclassified"] == 0
+    return report, client
+
+
+def bug_in_strategy(engine):
+    raise ValueError("our bug")
+
+
+@pytest.mark.parametrize(
+    "spoil, reason",
+    [
+        (lambda h: h.changes[0].update(component="../x"), "BadData: unsafe name from the server"),
+        (lambda h: h.changes[1].pop("old"), "BadData: missing field 'old'"),
+        (lambda h: h.changes[2].update(at="now"), "BadData: change time is not a number"),
+        (lambda h: setattr(h, "hook", lambda n: h.respond(content=b"<html>")), "invalid JSON"),
+        (lambda h: setattr(h, "hook", lambda n: h.respond({"answer": {}})), "cannot read"),
+    ],
+)
+def test_only_bad_data_from_the_server_is_inconclusive(spoil, reason):
+    http = FakeHttp()
+    spoil(http)
+    report = fake_run(http)[0]
+    assert report.result == "inconclusive"
+    assert report.reason.startswith("BadData: ") and reason in report.reason
+
+
+@pytest.mark.parametrize(
+    "strategy, error",
+    [(bug_in_strategy, "our bug"), (lambda engine: engine.whole("guess", [], [1]), "kind")],
+)
+def test_our_own_bugs_raise(strategy, error):
+    with pytest.raises(ValueError, match=error):
+        fake_run(FakeHttp(), strategy)
+
+
+def test_the_change_list_is_compared_at_the_end_of_every_run():
+    http = FakeHttp()
+    http.hook = lambda n: n == 10 and http.changes[0].update(at=99)  # changed, then a limit
+    report = fake_run(http, limits=Limits(replays=100))[0]
+    assert report.reason == (
+        "the change list changed during the run (it had stopped: "
+        "replay limit 100: 96 sent, screen needs 16)"
+    )
+
+    def down(n):
+        if n == 40:
+            http.down = "down at replay 40"
+            raise httpx.ConnectError(http.down)
+
+    http = FakeHttp(hook=down)  # the server is gone: the first error stays the reason
+    assert fake_run(http)[0].reason == "ConnectError: down at replay 40"
+
+    def changes_gone_at_the_end(engine):
+        add_one_back(engine)
+        read = http.get
+        http.get = lambda path, **kw: http.respond(status=500) if path == "/changes" else read(path)
+
+    http = FakeHttp()
+    report = fake_run(http, changes_gone_at_the_end)[0]
+    assert (report.result, report.causes, report.repair) == ("inconclusive", ["a"], "clean")
+    assert report.reason.startswith("cannot read the change list again: HTTPStatusError")
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_component_changed_twice_uses_its_oldest_and_newest_versions(order):
+    twice = [change("a", 2, "a1", "a2"), change("b", 0), change("a", 1, "a0", "a1")][::order]
+    patient = Patient(http=FakeHttp(changes=twice))
+    engine = Engine(patient, QUESTIONS, 1, Limits(), 1, 0.05, Report("test"))
+    assert (engine.old, engine.new) == ({"a": "a0", "b": "b0"}, {"a": "a2", "b": "b1"})
+    assert engine.suspects == ["a", "b", "backend"]
+    assert engine.changed_lines("a") == ["-a0", "+a2"]
+
+
+def test_add_one_back_corrects_for_every_suspect():
+    """Borderline: raw p = 0.0065 contributes; p x 4 suspects = 0.026 does not."""
+    first = random.Random(1).getrandbits(40)  # the engine's first seed for run seed 1
+
+    def fails(message, seed, live):  # reference seeds, then 7 of 60 confirmation seeds
+        return message == "question 0" and "a" in live and seed - first < 4 + 7
+
+    report = fake_run(FakeHttp(fails=fails))[0]
+    raw = fisher_exact([[60, 0], [53, 7]], alternative="greater").pvalue
+    [finding] = report.findings
+    assert (finding.control, finding.runs) == (53 / 60, 60)
+    assert (finding.p_value, finding.verdict) == (pytest.approx(4 * raw), "not supported")
+
+
+def test_a_repair_check_beyond_one_per_cause_is_search():
+    def twice(engine):
+        add_one_back(engine)
+        engine.finish(engine.report.causes)
+
+    report, client = fake_run(FakeHttp(), twice)
+    assert (report.result, report.causes) == ("found", ["a"])
+    repairs = [label for kind, _, label in client.experiments().values() if kind == "repair_check"]
+    assert repairs == ["fixed", "search"]

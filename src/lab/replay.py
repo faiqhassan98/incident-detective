@@ -64,13 +64,15 @@ class Lost(RuntimeError):
     """Too many replays got no answer for a fair comparison."""
 
 
-def run_groups(send, groups: list[str], cases: list[Case], seeds, workers: int = 8) -> Results:
+def run_groups(
+    send, groups: list[str], cases: list[Case], seeds, workers: int = 8, grade=passed
+) -> Results:
     """Every case with every seed in every group. send(group, case, seed) returns the
     patient's reply, or None if the model API gave no answer (never a wrong answer)."""
 
     def run(job: tuple[str, Case, int]) -> tuple[str, tuple[str, int], bool | None]:
         reply = send(*job)
-        return job[0], (job[1].message, job[2]), None if reply is None else passed(job[1], reply)
+        return job[0], (job[1].message, job[2]), None if reply is None else grade(job[1], reply)
 
     jobs = [(g, c, s) for g in groups for c in cases for s in seeds]
     results: Results = {group: {} for group in groups}
@@ -79,7 +81,7 @@ def run_groups(send, groups: list[str], cases: list[Case], seeds, workers: int =
             for group, key, ok in pool.map(run, jobs):
                 results[group][key] = ok
         except BaseException:
-            pool.shutdown(cancel_futures=True)  # send nothing more after an error
+            pool.shutdown(cancel_futures=True)  # map cancels the rest too, but not on Ctrl-C here
             raise
     return results
 
@@ -117,7 +119,8 @@ def investigate(
     first = random.getrandbits(31) if seed is None else seed
     changes = patient.get("/changes").json()["changes"]
     arms = {"control": {}, "backend": {"backend": "healthy"}}
-    arms |= {c["component"]: {c["component"]: c["old"]} for c in changes}
+    for c in sorted(changes, key=lambda c: c.get("at", 0)):  # changed twice: its oldest old
+        arms.setdefault(c["component"], {c["component"]: c["old"]})
 
     def send(arm: str, case: Case, seed: int) -> dict | None:
         body = {"message": case.message, "seed": seed, "overrides": arms[arm]}
