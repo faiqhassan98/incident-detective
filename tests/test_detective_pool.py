@@ -33,6 +33,16 @@ def test_disagreeing_and_ungradable_reviews_are_dropped_and_listed():
     )
 
 
+def test_a_missing_deny_order_id_is_not_a_disagreement():
+    no_id, with_id = review("m", order_id=None), review("m")
+    for failed, correct in [([no_id], [with_id]), ([with_id], [no_id])]:
+        pool = build(failed + [review("n", order_id="A1")], correct + [review("n", order_id="A2")])
+        assert pool.questions == (Case("A1", "m", "deny", 0),)
+        assert pool.dropped == (("n", "reviews disagree"),)
+    pool = build([review("m", order_id=None)], [review("m", order_id=None)])
+    assert pool.questions == (Case("", "m", "deny", 0),)
+
+
 def test_at_most_30_taken_in_turn_newest_first():
     failed = [review(f"f{n:02}") for n in range(40)]  # newest first, as served
     correct = [review(f"c{n:02}") for n in range(40)]

@@ -147,3 +147,16 @@ def test_replays_are_classified_later_and_never_lost():
         patient.classify("never-sent", "fixed")
     with pytest.raises(ValueError):
         patient.replay("ref", "screen", "hi", 0, {})  # one experiment, one kind
+
+
+def test_a_class_is_final():
+    patient, seen = recorded()
+    patient.replay("c1", "confirm", "hi", 0, {})
+    patient.classify("c1", "search")
+    patient.classify("c1", "search")  # the same class again changes nothing
+    with pytest.raises(ValueError, match="already search"):
+        patient.classify("c1", "fixed")
+    with pytest.raises(ValueError, match="final"):
+        patient.replay("c1", "confirm", "hi", 1, {})
+    assert len(seen) == 1
+    assert patient.counts() == {"fixed": 0, "search": 1, "unclassified": 0, "total": 1}

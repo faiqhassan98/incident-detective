@@ -56,6 +56,8 @@ class Patient:
             raise ValueError(f"unknown kind: {kind}")
         swaps = {checked(name): checked(version) for name, version in overrides.items()}
         with self._lock:
+            if experiment in self._classes:
+                raise ValueError(f"{experiment} is already classified; its class is final")
             if self._kinds.setdefault(experiment, kind) != kind:
                 raise ValueError(f"{experiment} is a {self._kinds[experiment]} experiment")
             self._sent[experiment] += 1  # counted before sending: errors count too
@@ -73,7 +75,8 @@ class Patient:
         with self._lock:
             if experiment not in self._kinds:
                 raise KeyError(f"no replays were sent for {experiment}")
-            self._classes[experiment] = label
+            if self._classes.setdefault(experiment, label) != label:
+                raise ValueError(f"{experiment} is already {self._classes[experiment]}")
 
     def counts(self) -> dict[str, int]:
         """Replays sent so far. Fixed, search and unclassified always add up to the total."""

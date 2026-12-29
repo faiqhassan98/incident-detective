@@ -3,7 +3,7 @@
 Each question is a lab.grading.Case made from what a reviewer said the right outcome was.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import zip_longest
 
 from lab.grading import Case
@@ -42,6 +42,7 @@ def build(failures: list[dict], passes: list[dict], limit: int = MAX_QUESTIONS) 
         else:
             cases.setdefault(case.message, set()).add(case)
     for message, found in cases.items():
+        found -= {replace(c, id="") for c in found if c.id and c.decision == "deny"}  # id known
         if len(found) > 1:
             reasons.setdefault(message, set()).add("reviews disagree")
 
