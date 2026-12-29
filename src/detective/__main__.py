@@ -1,4 +1,4 @@
-"""Find why the support agent started failing. Try: python -m detective run --strategy undo_one"""
+"""Find why the support agent started failing. Try: python -m detective run --strategy split_half"""
 
 import argparse
 import os
@@ -16,6 +16,8 @@ from .pool import EmptyPool, from_patient
 def show(report: Report) -> None:
     print(f"result: {report.result}" + (f" ({report.reason})" if report.reason else ""))
     print(f"causes: {', '.join(report.causes) or 'none'}")
+    for group in report.together:
+        print(f"may only fail together, not a confirmed cause: {group}")
     print(f"replays: {report.replays_search} search, {report.replays_total} total")
     print(f"time: {report.seconds:.1f} s")
     print(f"repair: {report.repair}")

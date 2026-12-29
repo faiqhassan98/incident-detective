@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from scipy.stats import fisher_exact
 
 from detective import __main__ as cli
-from detective.baselines import add_one_back, undo_one
+from detective.baselines import add_one_back, split_half, undo_one
 from detective.engine import Engine, Limits, Report, run, threshold
 from detective.patient import Patient
 from lab.__main__ import ask, deploy
@@ -112,7 +112,7 @@ def test_a_healthy_system_is_no_fault(services):
     seeds = range(int(os.environ.get("HEALTHY_SEEDS", "30")))
     results = Counter()
     for seed in seeds:
-        strategy = (add_one_back, undo_one)[seed % 2]
+        strategy = (add_one_back, undo_one, split_half)[seed % 3]
         report = investigate(services, strategy, healthy(seed), seed)[0]
         assert report.causes == []
         assert report.replays_search == 0

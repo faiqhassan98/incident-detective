@@ -86,11 +86,16 @@ Every `POST /replay` is counted in the detective's HTTP client, the same for all
 
 ### `split_half` and changes that hide each other
 
-`split_half` always tests both halves of a group that breaks. It starts from the repaired state,
-so a hidden change is still tested alone: `prompt + policy_index` in different halves break
-one half each; in the same half, that half breaks because of `prompt`, splits, and both are
-tested alone. Tests cover both. It misses changes that only fail *together* when they land in
-different halves, as `add_one_back` does; today's incidents have none. Misses are published.
+`split_half` splits the suspects in the order of `/changes`, then `backend`; the current check
+counts as the screen of all suspects, and no group is screened twice. It always tests both
+halves of a group that breaks. It starts from the repaired state, so a hidden change is still
+tested alone: `prompt + policy_index` in different halves break one half each; in the same
+half, that half breaks because of `prompt`, splits, and both are tested alone. Tests cover
+both. Changes that only fail *together* break a group while none of its halves does: the
+report names that group as changes that may only fail together, never as a cause, and the
+result is `inconclusive`. In different halves, the named group is the one they were split
+from (with 4 suspects, all of them). `add_one_back` reports nothing for them. Today's
+incidents have none.
 
 ### Where the expected answers come from
 
@@ -267,6 +272,8 @@ Measured with the fake patient (15 questions, 4 suspects). A confirmation costs
 300 or 306 for one cause, 420 to 432 for two, for every method. Search: `add_one_back` 120;
 `undo_one` 180 or 189. On pairs `undo_one` confirms at most one cause, so its repair check
 fails: `inconclusive` on all 10 pairs, three of them listing one confirmed cause.
+`split_half` search: 120 for singles, 120 for the 4 pairs in one half, 180 for the other 6
+pairs and for triples. Fixed for three causes: 540 to 552.
 
 **Claude calls for the subset:** about 2 per single, 2 to 3 per pair, 2 to 4 per triple, 1 per
 healthy incident: **about 70** with retries, at most 168, each an estimated 3,000 to 8,000

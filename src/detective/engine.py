@@ -57,6 +57,7 @@ class Report:
     repair: str = "not checked"
     explain: list[str] = field(default_factory=list)  # pass in the reference, fail now
     screens: dict[str, list[str]] = field(default_factory=dict)  # group -> broken questions
+    together: list[str] = field(default_factory=list)  # groups that break, but no part does
     findings: list[Finding] = field(default_factory=list)
     changed_lines: dict[str, list[str]] = field(default_factory=dict)
     replays_search: int = 0
@@ -96,6 +97,7 @@ class Engine:
         self.classes: dict[str, str] = {}  # experiment id -> fixed or search
         self.repairs = 0
         self.reference: dict = {}
+        self.screened: dict[frozenset, set[str]] = {}  # group -> broken: never screened twice
 
     def overrides(self, reverted) -> dict[str, str]:
         swaps = {c: self.old[c] for c in reverted if c in self.old}
@@ -140,16 +142,21 @@ class Engine:
             )
         current = self.whole("current_check", [], seeds, "fixed")
         self.report.explain = sorted(self.broken(current))
+        screen_seeds = set(seeds[:SCREEN_SEEDS])  # the current check screens every suspect
+        on_screen_seeds = {key: ok for key, ok in current.items() if key[1] in screen_seeds}
+        self.screened[frozenset(self.suspects)] = self.broken(on_screen_seeds)
         if not self.report.explain:
             self.report.result = "no_fault"
         return bool(self.report.explain)
 
     def screen(self, group: list[str]) -> set[str]:
-        """The reference with every change in the group put back."""
-        rest = [s for s in self.suspects if s not in group]
-        broken = self.broken(self.whole("screen", rest, self.reference_seeds[:SCREEN_SEEDS]))
-        self.report.screens["+".join(group)] = sorted(broken)
-        return broken
+        """The reference with every change in the group put back; never twice for one group."""
+        if frozenset(group) not in self.screened:
+            rest = [s for s in self.suspects if s not in group]
+            seeds = self.reference_seeds[:SCREEN_SEEDS]
+            self.screened[frozenset(group)] = self.broken(self.whole("screen", rest, seeds))
+            self.report.screens["+".join(group)] = sorted(self.screened[frozenset(group)])
+        return self.screened[frozenset(group)]
 
     def compare(self, groups: dict[str, list], control: str, messages, tests=None):
         """Fresh seeds, at least MIN_RUNS per group; does each group beat the control?"""
@@ -168,7 +175,8 @@ class Engine:
         """Found, for every method, only with confirmed causes and a clean repair check."""
         self.report.causes = sorted(causes)
         if not causes:
-            raise Stop("no suspect was confirmed")
+            note = "".join(f"; {group} may only fail together" for group in self.report.together)
+            raise Stop(f"no suspect was confirmed{note}")
         label = "fixed" if self.repairs < len(causes) else "search"
         self.repairs += 1
         still = self.broken(self.whole("repair_check", causes, self.reference_seeds, label))
