@@ -1,11 +1,14 @@
 """OpenTelemetry setup shared by both services. Off unless an OTLP endpoint is set."""
 
+import json
 import logging
 import os
 
 from opentelemetry import metrics, trace
 from opentelemetry.logs import SeverityNumber, get_logger, set_logger_provider
 from opentelemetry.sdk.resources import Resource
+
+from .components import LOG_FORMATS
 
 SEVERITY = {
     "info": SeverityNumber.INFO,
@@ -44,14 +47,21 @@ def instrument(app) -> None:
     FastAPIInstrumentor.instrument_app(app, excluded_urls="health,lab/.*")
 
 
-def log(level: str, message: str, **fields) -> None:
-    """One structured log line. Loki links it to the active trace."""
-    logging.getLogger("incident").log(getattr(logging, level.upper()), "%s %s", message, fields)
+def log(level: str, message: str, release=None, **fields) -> None:
+    """One structured log line. Loki links it to the active trace. The release's log format
+    changes only the text of the line; the attributes Grafana filters on stay the same."""
+    attributes = {k: str(v) for k, v in fields.items()}
+    if release is None or LOG_FORMATS[release.log_format]["format"] == "text":
+        text = f"{message} {fields}"
+        body = message
+    else:
+        text = body = json.dumps({"level": level, "message": message, **attributes})
+    logging.getLogger("incident").log(getattr(logging, level.upper()), "%s", text)
     get_logger("incident").emit(
         severity_number=SEVERITY[level],
         severity_text=level.upper(),
-        body=message,
-        attributes={k: str(v) for k, v in fields.items()},
+        body=body,
+        attributes=attributes,
     )
 
 

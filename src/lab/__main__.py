@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 
 from .cases import CASES
-from .faults import BASELINE, FAULTS, Incident, build
+from .faults import BASELINE, FAULTS, FAULTS_10, Incident, build
 from .grading import Case, passed
 from .replay import investigate
 
@@ -58,20 +58,21 @@ def show(findings) -> None:
 
 def selftest(patient, orders) -> bool:
     """Check the lab itself: every planted cause is found and no harmless change is blamed."""
-    right = 0
-    for fault in FAULTS:
-        incident = build(fault)
+    right, planted = 0, [(f, 3) for f in FAULTS] + [(f, 10) for f in FAULTS_10 if f not in FAULTS]
+    for fault, changes in planted:
+        incident = build(fault, changes=changes)
         deploy(patient, orders, incident)
         failed = [c for c in CASES if ask(patient, c) is False]
         findings = investigate(patient, failed)
         blamed = [f.component for f in findings if f.verdict == "confirmed"]
         ok = blamed == incident.causes
         right += ok
-        print(f"\n{fault}: {len(failed)}/{len(CASES)} cases failed, {'OK' if ok else 'WRONG'}")
+        result = f"{len(failed)}/{len(CASES)} cases failed, {'OK' if ok else 'WRONG'}"
+        print(f"\n{fault} ({changes} changes): {result}")
         show(findings)
     deploy(patient, orders, None)
-    print(f"\n{right}/{len(FAULTS)} planted failures traced to the right cause")
-    return right == len(FAULTS)
+    print(f"\n{right}/{len(planted)} planted failures traced to the right cause")
+    return right == len(planted)
 
 
 def main() -> int:
@@ -80,8 +81,11 @@ def main() -> int:
     parser.add_argument("--orders", default=os.environ.get("ORDERS_URL", "http://localhost:8001"))
     commands = parser.add_subparsers(dest="command", required=True)
     inject = commands.add_parser("inject", help="plant a failure")
-    inject.add_argument("fault", nargs="+", choices=[*FAULTS, "random"], help="one or more")
+    inject.add_argument("fault", nargs="+", choices=[*FAULTS_10, "random"], help="one or more")
     inject.add_argument("--seed", type=int, help="repeat an earlier incident")
+    inject.add_argument(
+        "--changes", type=int, choices=[3, 10], default=3, help="changed components"
+    )
     traffic = commands.add_parser("traffic", help="send graded customer requests")
     traffic.add_argument("--seconds", type=float, default=120)
     traffic.add_argument("--rate", type=float, default=3, help="requests per second")
@@ -99,8 +103,11 @@ def main() -> int:
         if "random" in args.fault and len(args.fault) > 1:
             parser.error("'random' cannot be combined with other failures")
         seed = random.getrandbits(32) if args.seed is None else args.seed
-        faults = [random.Random(seed).choice(FAULTS)] if args.fault == ["random"] else args.fault
-        incident = build(*faults, seed=seed)
+        choices = FAULTS if args.changes == 3 else FAULTS_10
+        faults = [random.Random(seed).choice(choices)] if args.fault == ["random"] else args.fault
+        if args.changes == 3 and (new := [f for f in faults if f not in FAULTS]):
+            parser.error(f"{', '.join(new)} needs --changes 10")
+        incident = build(*faults, seed=seed, changes=args.changes)
         deploy(patient, orders, incident)
         STATE.mkdir(exist_ok=True)
         planted = {"faults": faults, "causes": incident.causes, "seed": seed}
@@ -134,7 +141,10 @@ def main() -> int:
         planted = json.loads(truth.read_text()) if truth.exists() else {}
         response = patient.get("/changes")
         response.raise_for_status()
-        if planted.pop("release", None) != response.json()["release"]:
+        release = planted.pop("release", None)  # 3 changes: only the first four components
+        if release is None or any(
+            response.json()["release"].get(k) != v for k, v in release.items()
+        ):
             print("Nothing planted.")
         else:
             print(json.dumps(planted))

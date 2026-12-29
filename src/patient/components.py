@@ -78,11 +78,46 @@ ORDERS_APIS = {
 }
 
 
+# Six small settings, each read in exactly one place of agent.py or telemetry.py. Every
+# version changes one value; the first of each is the baseline.
+MESSAGE_FILTERS = {
+    "f1": {"steps": ["trim"]},
+    "f2": {"steps": ["trim", "join spaces"]},
+    "f3": {"steps": ["trim", "lower-case"]},
+}
+SEARCH_WINDOWS = {
+    "w4": {"max_characters": 400},
+    "w5": {"max_characters": 64},
+    "w6": {"max_characters": 300},
+}
+AMOUNT_FORMATS = {
+    "n1": {"amount": "number"},
+    "n2": {"amount": "number, 2 decimals"},
+    "n3": {"amount": "text, decimal comma"},
+}
+HISTORIES = {
+    "h6": {"keep_messages": 16},
+    "h7": {"keep_messages": 2},
+    "h8": {"keep_messages": 12},
+}
+STEP_LIMITS = {
+    "s2": {"max_turns": 8},
+    "s3": {"max_turns": 6},
+    "s4": {"max_turns": 3},
+}
+LOG_FORMATS = {"l1": {"format": "text"}, "l2": {"format": "json"}}
+
 VERSIONS = {
     "prompt": PROMPTS,
     "model": MODELS,
     "policy_index": POLICIES,
     "orders_api": ORDERS_APIS,
+    "message_filter": MESSAGE_FILTERS,
+    "search_window": SEARCH_WINDOWS,
+    "amount_format": AMOUNT_FORMATS,
+    "history": HISTORIES,
+    "step_limit": STEP_LIMITS,
+    "log_format": LOG_FORMATS,
 }
 
 
@@ -93,6 +128,12 @@ class Release(BaseModel):
     model: str = "m3"
     policy_index: str = "k21"
     orders_api: str = "a1"
+    message_filter: str = "f1"
+    search_window: str = "w4"
+    amount_format: str = "n1"
+    history: str = "h6"
+    step_limit: str = "s2"
+    log_format: str = "l1"
 
     def check(self) -> "Release":
         for name, versions in VERSIONS.items():

@@ -259,7 +259,7 @@ Estimated **search** replays (`q` = 15 questions; a screen costs `2q` = 30; `k` 
 | | Table 1 (4 suspects) k=1 / k=2 / k=3 | Table 2 (11 suspects) k=1 / k=2 / k=3 |
 |---|---|---|
 | `add_one_back` | 120 / 120 / 120 | 330 / 330 / 330 |
-| `split_half` | 120 / 120-180 / 180 | 240 / 360-420 / 480+ |
+| `split_half` | 120 / 120-180 / 180 | 180-240 / 240-420 / 480+ |
 | Detective, S3 limit | 60 | 120 / 165 / 165 |
 
 Fixed replays are about `4q + 4q + 126k + 4q` (reference, current check, confirmations,
@@ -274,6 +274,13 @@ Measured with the fake patient (15 questions, 4 suspects). A confirmation costs
 fails: `inconclusive` on all 10 pairs, three of them listing one confirmed cause.
 `split_half` search: 120 for singles, 120 for the 4 pairs in one half, 180 for the other 6
 pairs and for triples. Fixed for three causes: 540 to 552.
+
+Table 2, measured on all 10 singles and 45 pairs (package 5): both baselines exact on all 55.
+`add_one_back` always 330 search. `split_half` 210 on average for singles (180 or 240) and 321
+for pairs (240, 300, 360 or 420), as its rule predicts from where the causes stand in
+`/changes`. So `split_half` can also win on pairs, not only on singles: it needs fewer search
+replays than `add_one_back` on 24 of the 45 pairs, more on 21, and 3% fewer on average. The
+detective's S3 limit is half of the comparison baseline, whichever that turns out to be.
 
 **Claude calls for the subset:** about 2 per single, 2 to 3 per pair, 2 to 4 per triple, 1 per
 healthy incident: **about 70** with retries, at most 168, each an estimated 3,000 to 8,000

@@ -47,8 +47,15 @@ flowchart LR
 | `policy_index` | An outdated policy is indexed | Valid refunds denied |
 | `orders_api` | The price field changes name and unit | Refunds 100 times too high |
 | `backend`, `backend_errors` | Slow or failing orders service | Everything is escalated |
+| `message_filter` | Customer messages are lower-cased | The order number is not found, so everything is escalated |
+| `search_window` | Policy search results are cut short | Damaged and final sale items handled wrongly |
+| `amount_format` | Refund amounts are sent as text with a comma | The orders service rejects refunds |
+| `history` | Only the last 2 messages are kept | The agent forgets the order and loops |
+| `step_limit` | At most 3 turns per answer | Refunds stop; denials still work |
 
-To plant two at once: `lab inject orders_api backend` (`random` cannot be combined).
+To plant two at once: `lab inject orders_api backend` (`random` cannot be combined). The last
+five need `--changes 10`, which changes all ten components (`log_format` too, which never
+breaks) instead of three of the first four.
 
 Every failure is hidden among harmless changes with the same description. Which harmless
 changes appear depends on the seed. The true cause is stored only in the lab.
@@ -96,5 +103,5 @@ changes appear depends on the seed. The true cause is stored only in the lab.
 
 ```bash
 uv venv && uv pip install -e '.[dev]'
-uv run pytest
+uv run pytest            # in parallel; -n 0 runs in one process
 ```

@@ -17,7 +17,7 @@ import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 from opentelemetry import metrics
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from . import telemetry
 from .agent import Agent, Answer, Run
@@ -33,16 +33,13 @@ class Chat(BaseModel):
     message: str = Field(max_length=2000)
 
 
-class Overrides(BaseModel):
-    """The only things an experiment may change."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    prompt: str | None = None
-    model: str | None = None
-    policy_index: str | None = None
-    orders_api: str | None = None
-    backend: Literal["healthy"] | None = None
+# The only things an experiment may change: a version of each component, or a healthy backend.
+Overrides = create_model(
+    "Overrides",
+    __config__=ConfigDict(extra="forbid"),
+    backend=(Literal["healthy"] | None, None),
+    **{component: (str | None, None) for component in VERSIONS},
+)
 
 
 class Replay(Chat):
@@ -116,7 +113,7 @@ def create_app(model: Model | None = None, orders: httpx.AsyncClient | None = No
 
     @app.exception_handler(ModelUnavailable)
     async def model_unavailable(_, error: ModelUnavailable) -> JSONResponse:
-        telemetry.log("error", "model unavailable", error=error)
+        telemetry.log("error", "model unavailable", app.state.release, error=error)
         return JSONResponse({"detail": f"model unavailable: {error}"}, status_code=503)
 
     async def execute(message: str, run: Run) -> Result:
@@ -137,7 +134,12 @@ def create_app(model: Model | None = None, orders: httpx.AsyncClient | None = No
     async def feedback(body: Feedback) -> None:
         evals.add(1, {"passed": str(body.passed).lower()})
         if not body.passed:
-            telemetry.log("warning", "answer failed evaluation", failed_trace_id=body.trace_id)
+            telemetry.log(
+                "warning",
+                "answer failed evaluation",
+                app.state.release,
+                failed_trace_id=body.trace_id,
+            )
             if body.message and body.expected:
                 app.state.failures.append(body)
         elif body.message and body.expected:
@@ -188,6 +190,7 @@ def create_app(model: Model | None = None, orders: httpx.AsyncClient | None = No
             telemetry.log(
                 "info",
                 "release changed",
+                app.state.release,
                 component=change.component,
                 old=change.old,
                 new=change.new,

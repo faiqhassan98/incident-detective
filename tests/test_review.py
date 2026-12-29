@@ -248,3 +248,15 @@ def test_dashboard_colours_and_intervals():
     for title, panel in panels().items():
         if panel["datasource"]["type"] == "prometheus":
             assert panel.get("interval") == "5s", title
+
+
+def test_lab_inject_with_ten_changes(services, lab, capsys):
+    patient, _ = services
+    lab("inject", "step_limit", "--changes", "10", "--seed", "5")
+    assert len(patient.get("/changes").json()["changes"]) == 10
+    capsys.readouterr()
+    lab("reveal")
+    assert json.loads(capsys.readouterr().out)["causes"] == ["step_limit"]
+    with pytest.raises(SystemExit) as stop:
+        lab("inject", "step_limit")  # a new component needs --changes 10
+    assert stop.value.code == 2

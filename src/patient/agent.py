@@ -11,11 +11,21 @@ from opentelemetry import metrics, trace
 from opentelemetry.trace import SpanKind, Status, StatusCode
 from pydantic import BaseModel, ValidationError
 
-from .components import MODELS, POLICIES, PROMPTS, TOOLS, Release
+from .components import (
+    AMOUNT_FORMATS,
+    HISTORIES,
+    MESSAGE_FILTERS,
+    MODELS,
+    POLICIES,
+    PROMPTS,
+    SEARCH_WINDOWS,
+    STEP_LIMITS,
+    TOOLS,
+    Release,
+)
 from .model import Model, ToolCall
 from .telemetry import log
 
-MAX_TURNS = 8
 tracer = trace.get_tracer("patient")
 meter = metrics.get_meter("patient")
 tokens = meter.create_histogram("gen_ai.client.token.usage", unit="{token}")
@@ -50,6 +60,35 @@ class Run:
         return "replay" if self.replay else "live"
 
 
+def filtered(message: str, release: Release) -> str:
+    """The customer's message as the model sees it; reviews keep the original."""
+    for step in MESSAGE_FILTERS[release.message_filter]["steps"]:
+        message = {
+            "trim": str.strip,
+            "join spaces": lambda text: " ".join(text.split()),
+            "lower-case": str.lower,
+        }[step](message)
+    return message
+
+
+def trimmed(messages: list[dict], keep: int) -> list[dict]:
+    """System prompt and customer message, then at most `keep` later messages. A tool result
+    is never sent without the assistant message that called it: an API would reject it."""
+    later = messages[2:][-keep:] if keep else []
+    while later and later[0]["role"] == "tool":
+        later.pop(0)
+    return messages[:2] + later
+
+
+def amount(arguments: dict, release: Release):
+    """The refund amount as it is sent to the orders service."""
+    value = arguments.get("amount_eur")
+    style = AMOUNT_FORMATS[release.amount_format]["amount"]
+    if style == "number" or not isinstance(value, int | float):
+        return value
+    return round(value, 2) if style == "number, 2 decimals" else f"{value:.2f}".replace(".", ",")
+
+
 class Agent:
     def __init__(self, model: Model, orders: httpx.AsyncClient, tool_timeout: float):
         self.model = model
@@ -70,17 +109,24 @@ class Agent:
             span.set_attribute("patient.decision", answer.decision)
             span.set_attribute("patient.amount_eur", answer.amount_eur)
             if answer.decision == "escalate":
-                log("warning", "request escalated", reason=answer.reason, run_kind=run.kind)
+                log(
+                    "warning",
+                    "request escalated",
+                    run.release,
+                    reason=answer.reason,
+                    run_kind=run.kind,
+                )
             return answer, steps
 
     async def _loop(self, message: str, run: Run) -> tuple[Answer, list[dict]]:
         messages: list[dict] = [
             {"role": "system", "content": PROMPTS[run.release.prompt]},
-            {"role": "user", "content": message},
+            {"role": "user", "content": filtered(message, run.release)},
         ]
         steps: list[dict] = []
-        for _ in range(MAX_TURNS):
-            reply = await self._ask(messages, run)
+        for _ in range(STEP_LIMITS[run.release.step_limit]["max_turns"]):
+            keep = HISTORIES[run.release.history]["keep_messages"]
+            reply = await self._ask(trimmed(messages, keep), run)
             if not reply.tool_calls:
                 return self._parse(reply.text), steps
             messages.append(
@@ -156,7 +202,12 @@ class Agent:
             if "error" in result:
                 span.set_status(Status(StatusCode.ERROR, result["error"]))
                 log(
-                    "error", "tool failed", tool=call.name, error=result["error"], run_kind=run.kind
+                    "error",
+                    "tool failed",
+                    run.release,
+                    tool=call.name,
+                    error=result["error"],
+                    run_kind=run.kind,
                 )
         tool_seconds.record(
             time.perf_counter() - started,
@@ -183,14 +234,15 @@ class Agent:
             )
         elif call.name == "issue_refund":
             headers["x-idempotency-key"] = f"{run.id}:{call.arguments.get('order_id', '')}"
+            body = {**call.arguments, "amount_eur": amount(call.arguments, run.release)}
             response = await self.orders.post(
-                "/refunds", json=call.arguments, headers=headers, timeout=self.tool_timeout
+                "/refunds", json=body, headers=headers, timeout=self.tool_timeout
             )
         elif call.name == "search_policy":
             words = set(re.findall(r"\w+", str(call.arguments["query"]).lower()))
             documents = POLICIES[run.release.policy_index]
             best = max(documents, key=lambda d: len(words & set(re.findall(r"\w+", d.lower()))))
-            return {"text": best}
+            return {"text": best[: SEARCH_WINDOWS[run.release.search_window]["max_characters"]]}
         else:
             return {"error": f"unknown tool {call.name}"}
         response.raise_for_status()
