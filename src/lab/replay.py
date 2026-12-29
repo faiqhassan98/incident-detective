@@ -38,8 +38,10 @@ def verdict(effect: float, p_value: float) -> str:
     return "not supported"
 
 
-def compare(control: list[bool], arms: dict[str, list[bool]]) -> list[Finding]:
-    """One-sided Fisher tests with Holm correction."""
+def compare(
+    control: list[bool], arms: dict[str, list[bool]], tests: int | None = None
+) -> list[Finding]:
+    """One-sided Fisher tests with Holm correction for `tests` tests (default: one per arm)."""
     raw = {}
     for name, runs in arms.items():
         table = [[sum(runs), len(runs) - sum(runs)], [sum(control), len(control) - sum(control)]]
@@ -47,12 +49,57 @@ def compare(control: list[bool], arms: dict[str, list[bool]]) -> list[Finding]:
     findings, floor = [], 0.0
     base = sum(control) / len(control)
     for rank, name in enumerate(sorted(raw, key=raw.get)):
-        floor = max(floor, min(1.0, raw[name] * (len(raw) - rank)))
+        floor = max(floor, min(1.0, raw[name] * ((tests or len(raw)) - rank)))
         rate = sum(arms[name]) / len(arms[name])
         findings.append(
             Finding(name, base, rate, len(arms[name]), floor, verdict(rate - base, floor))
         )
     return sorted(findings, key=lambda f: f.control - f.repaired)
+
+
+Results = dict[str, dict[tuple[str, int], bool | None]]  # group -> (message, seed) -> passed
+
+
+class Lost(RuntimeError):
+    """Too many replays got no answer for a fair comparison."""
+
+
+def run_groups(send, groups: list[str], cases: list[Case], seeds, workers: int = 8) -> Results:
+    """Every case with every seed in every group. send(group, case, seed) returns the
+    patient's reply, or None if the model API gave no answer (never a wrong answer)."""
+
+    def run(job: tuple[str, Case, int]) -> tuple[str, tuple[str, int], bool | None]:
+        reply = send(*job)
+        return job[0], (job[1].message, job[2]), None if reply is None else passed(job[1], reply)
+
+    jobs = [(g, c, s) for g in groups for c in cases for s in seeds]
+    results: Results = {group: {} for group in groups}
+    with ThreadPoolExecutor(workers) as pool:
+        try:
+            for group, key, ok in pool.map(run, jobs):
+                results[group][key] = ok
+        except BaseException:
+            pool.shutdown(cancel_futures=True)  # send nothing more after an error
+            raise
+    return results
+
+
+def answered(results: Results) -> dict[str, list[bool]]:
+    """Only the (message, seed) pairs answered in every group are compared."""
+    for group, runs in results.items():
+        lost = sum(ok is None for ok in runs.values())
+        if lost > MAX_LOST * len(runs):
+            raise Lost(f"{group}: {lost} of {len(runs)} replays got no answer")
+    keys = sorted(
+        set.intersection(*({k for k, ok in r.items() if ok is not None} for r in results.values()))
+    )
+    return {group: [runs[k] for k in keys] for group, runs in results.items()}
+
+
+def confirm(results: Results, control: str, tests: int | None = None) -> list[Finding]:
+    """Does each other group pass more often than `control`? Lost replays raise Lost."""
+    runs = answered(results)
+    return compare(runs.pop(control), runs, tests)
 
 
 def investigate(
@@ -72,21 +119,17 @@ def investigate(
     arms = {"control": {}, "backend": {"backend": "healthy"}}
     arms |= {c["component"]: {c["component"]: c["old"]} for c in changes}
 
-    def run(job: tuple[str, Case, int]) -> tuple[str, bool | None]:
-        arm, case, seed = job
+    def send(arm: str, case: Case, seed: int) -> dict | None:
         body = {"message": case.message, "seed": seed, "overrides": arms[arm]}
         response = patient.post("/replay", json=body)
         if response.status_code == 503:  # the model API failed, which is not a wrong answer
-            return arm, None
+            return None
         response.raise_for_status()
-        return arm, passed(case, response.json())
+        return response.json()
 
-    jobs = [(a, c, s) for a in arms for c in failed for s in range(first, first + trials)]
-    results = {arm: [] for arm in arms}
-    with ThreadPoolExecutor(workers) as pool:
-        for arm, ok in pool.map(run, jobs):
-            if ok is not None:
-                results[arm].append(ok)
+    seeds = range(first, first + trials)
+    groups = run_groups(send, list(arms), failed, seeds, workers)
+    results = {arm: [ok for ok in runs.values() if ok is not None] for arm, runs in groups.items()}
     expected = len(failed) * trials
     if any(len(runs) < expected * (1 - MAX_LOST) for runs in results.values()):
         raise RuntimeError("the model API failed too often for a fair comparison")
