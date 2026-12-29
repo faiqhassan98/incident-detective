@@ -1,5 +1,6 @@
 """Work package 4: split_half, on the real services with fixed seeds and on a small fake."""
 
+import random
 from collections import Counter
 from itertools import combinations
 
@@ -72,6 +73,20 @@ def test_changes_that_only_fail_together(order, together, screens):
     assert (report.findings, report.replays_search) == ([], screens * 2 * 8)
 
     report, _ = fake_run(FakeHttp(order, both_fail), add_one_back)  # it cannot see them
+    assert (report.result, report.causes, report.together) == ("inconclusive", [], [])
+    assert report.reason == "no suspect was confirmed"
+
+
+@pytest.mark.parametrize("late", [2, 3])  # only on the 3rd or the 4th reference seed
+def test_a_failure_no_screen_sees_is_not_changes_failing_together(late):
+    first = random.Random(1).getrandbits(40)  # the engine's first seed for run seed 1
+
+    def fails(message, seed, live):
+        return message == "question 0" and "a" in live and seed == first + late
+
+    report, _ = fake_run(FakeHttp(fails=fails), split_half)
+    assert report.explain == ["question 0"]  # there is something to explain,
+    assert report.screens == {"a+b": [], "c+backend": []}  # but no screen breaks
     assert (report.result, report.causes, report.together) == ("inconclusive", [], [])
     assert report.reason == "no suspect was confirmed"
 

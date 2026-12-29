@@ -108,7 +108,7 @@ def test_both_baselines_on_every_pair(services, pair):
 
 
 def test_a_healthy_system_is_no_fault(services):
-    """All 300 seeds with HEALTHY_SEEDS=300; CI runs the first 30."""
+    """All 300 seeds: HEALTHY_SEEDS=300 pytest -n 0 -s -k healthy. CI runs the first 30."""
     seeds = range(int(os.environ.get("HEALTHY_SEEDS", "30")))
     results = Counter()
     for seed in seeds:
